@@ -1,0 +1,10 @@
+[project]
+name = "ideal-gas-lab"
+version = "0.1.0"
+description = "Термодинамический калькулятор идеального газа"
+requires-python = ">=3.11"
+dependencies = [
+    "pint",
+    "matplotlib",
+    "numpy",
+]
