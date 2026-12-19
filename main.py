@@ -1,17 +1,17 @@
 import pint
 
 from gas import GasState
+from gas_input import parse_gas_parameters
 from plots import plot_process
 from processes import adiabatic, isobaric, isochoric, isothermal
 
 
 def read_state() -> GasState:
-    print("Введите три величины с единицами; неизвестную оставьте пустой.")
-    p = input("Давление p (например, 2 atm): ").strip() or None
-    volume = input("Объём V (например, 5 liter): ").strip() or None
-    amount = input("Количество вещества n (например, 1 mol): ").strip() or None
-    temperature = input("Температура T (например, 25 celsius): ").strip() or None
-    return GasState(p, volume, amount, temperature).solve()
+    print("Опишите газ в свободной форме, указав любые три величины: p, V, n, T.")
+    print("Например: давление 2 атм, объём 5 л, количество вещества 1 моль.")
+    description = input("Параметры газа: ")
+    parameters = parse_gas_parameters(description)
+    return GasState(**parameters).solve()
 
 
 def print_state(state: GasState) -> None:

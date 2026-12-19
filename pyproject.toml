@@ -7,4 +7,6 @@ dependencies = [
     "pint",
     "matplotlib",
     "numpy",
+    "openai",
+    "python-dotenv",
 ]
