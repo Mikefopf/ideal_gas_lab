@@ -1,3 +1,5 @@
 pint
 matplotlib
 numpy
+openai
+python-dotenv
