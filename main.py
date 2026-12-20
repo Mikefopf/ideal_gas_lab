@@ -1,7 +1,7 @@
 import pint
 
 from gas import GasState
-from gas_input import parse_gas_parameters
+from gas_input import parse_gas_parameters, parse_process_parameter
 from plots import plot_process
 from processes import adiabatic, isobaric, isochoric, isothermal
 
@@ -21,16 +21,31 @@ def print_state(state: GasState) -> None:
     print(f"T = {state.T.to('K').magnitude:.3f} К")
 
 
-def solve_equation() -> None:
+def solve_equation() -> GasState:
     print("\nРешение уравнения pV = nRT")
     state = read_state()
     print("\nСостояние газа в СИ:")
     print_state(state)
+    return state
 
 
-def simulate_process() -> None:
+def simulate_process(last_state: GasState | None = None) -> None:
     print("\nНачальное состояние газа")
-    initial = read_state()
+    if last_state is None:
+        initial = read_state()
+    else:
+        print("Последнее успешно рассчитанное состояние из режима 1:")
+        print_state(last_state)
+        print("1 — использовать это состояние")
+        print("2 — задать новые параметры")
+        source = input("Начальные параметры: ").strip()
+        if source == "1":
+            initial = last_state
+        elif source == "2":
+            initial = read_state()
+        else:
+            raise ValueError("Неизвестный источник начальных параметров")
+
     print("\nВыберите процесс:")
     print("1 — изотермический (конечный объём)")
     print("2 — изобарный (конечная температура)")
@@ -39,19 +54,23 @@ def simulate_process() -> None:
     choice = input("Процесс: ").strip()
 
     if choice == "1":
-        final_parameter = input("Конечный объём: ").strip()
+        description = input("Опишите конечный объём в свободной форме: ")
+        final_parameter = parse_process_parameter(description, "V")
         result = isothermal(initial, final_parameter)
         title = "Изотермический процесс"
     elif choice == "2":
-        final_parameter = input("Конечная температура: ").strip()
+        description = input("Опишите конечную температуру в свободной форме: ")
+        final_parameter = parse_process_parameter(description, "T")
         result = isobaric(initial, final_parameter)
         title = "Изобарный процесс"
     elif choice == "3":
-        final_parameter = input("Конечная температура: ").strip()
+        description = input("Опишите конечную температуру в свободной форме: ")
+        final_parameter = parse_process_parameter(description, "T")
         result = isochoric(initial, final_parameter)
         title = "Изохорный процесс"
     elif choice == "4":
-        final_parameter = input("Конечный объём: ").strip()
+        description = input("Опишите конечный объём в свободной форме: ")
+        final_parameter = parse_process_parameter(description, "V")
         result = adiabatic(initial, final_parameter)
         title = "Адиабатический процесс"
     else:
@@ -67,6 +86,7 @@ def simulate_process() -> None:
 
 
 def main() -> None:
+    last_state = None
     while True:
         print("\n=== ideal_gas_lab ===")
         print("1 — решить уравнение состояния")
@@ -77,9 +97,9 @@ def main() -> None:
             break
         try:
             if choice == "1":
-                solve_equation()
+                last_state = solve_equation()
             elif choice == "2":
-                simulate_process()
+                simulate_process(last_state)
             else:
                 print("Неизвестный пункт меню.")
         except (ValueError, TypeError, pint.errors.PintError) as exc:
