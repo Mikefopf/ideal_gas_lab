@@ -15,16 +15,16 @@ def read_state() -> GasState:
 
 
 def print_state(state: GasState) -> None:
-    print(f"p = {state.p.to('Pa').magnitude:.3f} Па")
-    print(f"V = {state.V.to('m^3').magnitude:.6f} м³")
-    print(f"n = {state.n.to('mol').magnitude:.6f} моль")
-    print(f"T = {state.T.to('K').magnitude:.3f} К")
+    print(f"p = {state.p.to_compact():.3f~P}")
+    print(f"V = {state.V.to('L').to_compact():.6f~P}")
+    print(f"n = {state.n.to_compact():.6f~P}")
+    print(f"T = {state.T.to_compact():.3f~P}")
 
 
 def solve_equation() -> GasState:
     print("\nРешение уравнения pV = nRT")
     state = read_state()
-    print("\nСостояние газа в СИ:")
+    print("\nСостояние газа:")
     print_state(state)
     return state
 
@@ -76,7 +76,7 @@ def simulate_process(last_state: GasState | None = None) -> None:
     else:
         raise ValueError("Неизвестный тип процесса")
 
-    print("\nКонечное состояние в СИ:")
+    print("\nКонечное состояние газа:")
     print_state(result.final_state)
     print(f"A = {result.A.to('J').magnitude:.3f} Дж")
     print(f"Q = {result.Q.to('J').magnitude:.3f} Дж")

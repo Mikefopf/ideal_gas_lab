@@ -6,7 +6,7 @@ import pint
 
 
 ureg = pint.UnitRegistry()
-R = ureg.Quantity(8.31446261815324, "J / (mol * K)")
+R = ureg.Quantity("molar_gas_constant")
 
 
 class GasState:
