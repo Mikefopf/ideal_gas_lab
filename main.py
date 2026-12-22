@@ -1,8 +1,8 @@
 import pint
 
 from gas import GasState
-from gas_input import parse_gas_parameters, parse_process_parameter
-from plots import plot_process
+from gas_input import parse_gas_parameters, parse_molar_mass, parse_process_parameter
+from plots import maxwell_speeds, plot_maxwell_distribution, plot_process
 from processes import adiabatic, isobaric, isochoric, isothermal
 
 
@@ -85,12 +85,41 @@ def simulate_process(last_state: GasState | None = None) -> None:
     plot_process(result.points, title)
 
 
+def show_maxwell_distribution(last_state: GasState | None = None) -> None:
+    print("\nРаспределение Максвелла по модулю скорости")
+    print("\nНачальное состояние газа")
+    if last_state is None:
+        state = read_state()
+    else:
+        print("Последнее успешно рассчитанное состояние из режима 1:")
+        print_state(last_state)
+        print("1 — использовать это состояние")
+        print("2 — задать новые параметры")
+        source = input("Начальные параметры: ").strip()
+        if source == "1":
+            state = last_state
+        elif source == "2":
+            state = read_state()
+        else:
+            raise ValueError("Неизвестный источник начальных параметров")
+
+    description = input("Опишите молярную массу газа в свободной форме: ")
+    molar_mass = parse_molar_mass(description)
+    most_probable, average, rms = maxwell_speeds(state.T, molar_mass)
+    print("\nХарактерные скорости:")
+    print(f"Наиболее вероятная: {most_probable.magnitude:.3f} м/с")
+    print(f"Средняя: {average.magnitude:.3f} м/с")
+    print(f"Среднеквадратичная: {rms.magnitude:.3f} м/с")
+    plot_maxwell_distribution(state.T, molar_mass)
+
+
 def main() -> None:
     last_state = None
     while True:
         print("\n=== ideal_gas_lab ===")
         print("1 — решить уравнение состояния")
         print("2 — смоделировать процесс")
+        print("3 — построить распределение Максвелла")
         print("0 — выйти")
         choice = input("Выберите режим: ").strip()
         if choice == "0":
@@ -100,6 +129,8 @@ def main() -> None:
                 last_state = solve_equation()
             elif choice == "2":
                 simulate_process(last_state)
+            elif choice == "3":
+                show_maxwell_distribution(last_state)
             else:
                 print("Неизвестный пункт меню.")
         except (ValueError, TypeError, pint.errors.PintError) as exc:
