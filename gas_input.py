@@ -153,3 +153,39 @@ def parse_process_parameter(description: str, parameter: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError("LLM вернула параметр процесса в неверном формате")
     return value.strip()
+
+
+def parse_molar_mass(description: str) -> str:
+    description = description.strip()
+    if not description:
+        raise ValueError("Опишите молярную массу газа")
+
+    system_prompt = """
+Ты преобразуешь описание молярной массы газа в JSON.
+Извлеки явно указанное пользователем значение молярной массы M. Запиши его в поле
+value строкой из числа и единицы измерения на английском языке, совместимой с Pint,
+например: "28 g/mol" или "0.032 kg/mol". Не вычисляй и не выдумывай значение.
+Если значение не указано, запиши null. Не добавляй пояснений.
+"""
+    response_schema = {
+        "type": "object",
+        "properties": {
+            "value": {
+                "anyOf": [{"type": "string"}, {"type": "null"}],
+                "description": "Значение молярной массы M с единицей измерения или null",
+            }
+        },
+        "required": ["value"],
+        "additionalProperties": False,
+    }
+    result = _request_json(
+        description, system_prompt, "molar_mass", response_schema
+    )
+    if set(result) != {"value"}:
+        raise ValueError("LLM вернула неожиданную структуру молярной массы")
+    value = result["value"]
+    if value is None:
+        raise ValueError("Укажите молярную массу с единицей измерения")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("LLM вернула молярную массу в неверном формате")
+    return value.strip()
