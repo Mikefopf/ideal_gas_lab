@@ -103,7 +103,7 @@ def show_maxwell_distribution(last_state: GasState | None = None) -> None:
         else:
             raise ValueError("Неизвестный источник начальных параметров")
 
-    description = input("Опишите молярную массу газа в свободной форме: ")
+    description = input("Введите молярную массу или название газа: ")
     molar_mass = parse_molar_mass(description)
     most_probable, average, rms = maxwell_speeds(state.T, molar_mass)
     print("\nХарактерные скорости:")
