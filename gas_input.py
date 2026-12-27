@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+from numbers import Real
 from pathlib import Path
+from typing import NamedTuple
 
 from dotenv import load_dotenv
 from openai import APIConnectionError, APIError, OpenAI
@@ -11,6 +14,13 @@ from openai import APIConnectionError, APIError, OpenAI
 load_dotenv(Path(__file__).with_name(".env"))
 
 _FIELDS = ("p", "V", "n", "T")
+
+
+class GasProperties(NamedTuple):
+    molar_mass: str
+    gamma: float | None
+
+
 _SYSTEM_PROMPT = """
 Ты преобразуешь описание состояния идеального газа в JSON.
 Извлекай только явно указанные пользователем значения давления p, объёма V,
@@ -155,41 +165,57 @@ def parse_process_parameter(description: str, parameter: str) -> str:
     return value.strip()
 
 
-def parse_molar_mass(description: str) -> str:
+def parse_gas_properties(description: str) -> GasProperties:
     description = description.strip()
     if not description:
-        raise ValueError("Введите молярную массу или название газа")
+        raise ValueError("Введите молярную массу, название газа или gamma")
 
     system_prompt = """
-Ты преобразуешь молярную массу или название газа в JSON.
+Ты преобразуешь описание газа в JSON с молярной массой и показателем адиабаты gamma.
 Если пользователь явно указал молярную массу M, извлеки её без изменения значения.
-Если пользователь указал название или химическую формулу газа без молярной массы,
-определи молярную массу этого газа по стандартным атомным массам элементов.
-Запиши результат в поле value строкой из числа и единицы измерения на английском
-языке, совместимой с Pint, например: "28 g/mol" или "0.032 kg/mol".
-Если введено и название газа, и молярная масса, используй явно указанную массу.
-Если не указаны ни молярная масса, ни известный газ, запиши null.
+Если пользователь указал название или химическую формулу известного газа, определи
+его молярную массу по стандартным атомным массам и стандартное gamma для модели
+идеального газа с постоянной теплоёмкостью. Для одноатомного газа gamma равна 5/3,
+для двухатомного газа при умеренной температуре приблизительно 7/5.
+Запиши молярную массу в поле molar_mass строкой из числа и единицы измерения на
+английском языке, совместимой с Pint, например: "28 g/mol" или "0.032 kg/mol".
+Запиши gamma в поле gamma числом без единицы измерения, например: 1.67.
+Явно указанные пользователем молярная масса и gamma имеют приоритет над значениями,
+определёнными по названию газа. Если указана только численная молярная масса, а газ
+не идентифицирован и gamma не указано, запиши gamma как null. Не выдумывай свойства
+неизвестного газа: если молярную массу определить нельзя, запиши molar_mass как null.
 Не добавляй пояснений.
 """
     response_schema = {
         "type": "object",
         "properties": {
-            "value": {
+            "molar_mass": {
                 "anyOf": [{"type": "string"}, {"type": "null"}],
-                "description": "Значение молярной массы M с единицей измерения или null",
-            }
+                "description": "Молярная масса M с единицей измерения или null",
+            },
+            "gamma": {
+                "anyOf": [{"type": "number"}, {"type": "null"}],
+                "description": "Безразмерный показатель адиабаты или null",
+            },
         },
-        "required": ["value"],
+        "required": ["molar_mass", "gamma"],
         "additionalProperties": False,
     }
     result = _request_json(
-        description, system_prompt, "molar_mass", response_schema
+        description, system_prompt, "gas_properties", response_schema
     )
-    if set(result) != {"value"}:
-        raise ValueError("LLM вернула неожиданную структуру молярной массы")
-    value = result["value"]
-    if value is None:
+    if set(result) != {"molar_mass", "gamma"}:
+        raise ValueError("LLM вернула неожиданную структуру свойств газа")
+    molar_mass = result["molar_mass"]
+    if molar_mass is None:
         raise ValueError("Укажите молярную массу с единицей измерения")
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(molar_mass, str) or not molar_mass.strip():
         raise ValueError("LLM вернула молярную массу в неверном формате")
-    return value.strip()
+    gamma = result["gamma"]
+    if gamma is not None:
+        if not isinstance(gamma, Real):
+            raise ValueError("LLM вернула gamma не в числовом формате")
+        gamma = float(gamma)
+        if not math.isfinite(gamma) or gamma <= 1:
+            raise ValueError("LLM вернула недопустимое значение gamma")
+    return GasProperties(molar_mass.strip(), gamma)

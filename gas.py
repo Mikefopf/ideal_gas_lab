@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from numbers import Real
 
 import pint
 
@@ -10,11 +11,21 @@ R = ureg.Quantity("molar_gas_constant")
 
 
 class GasState:
-    def __init__(self, p=None, V=None, n=None, T=None):
+    def __init__(self, p=None, V=None, n=None, T=None, gamma=1.4):
         self.p = self._to_si(p, "Pa", "p")
         self.V = self._to_si(V, "m^3", "V")
         self.n = self._to_si(n, "mol", "n")
         self.T = self._to_si(T, "K", "T")
+        self.gamma = self._validate_gamma(gamma)
+
+    @staticmethod
+    def _validate_gamma(value) -> float:
+        if not isinstance(value, Real):
+            raise ValueError("Величина gamma должна быть вещественным числом")
+        value = float(value)
+        if not math.isfinite(value) or value <= 1:
+            raise ValueError("Величина gamma должна быть конечной и больше 1")
+        return value
 
     @staticmethod
     def _to_si(value, unit: str, name: str):

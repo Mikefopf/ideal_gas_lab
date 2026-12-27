@@ -1,7 +1,11 @@
 import pint
 
 from gas import GasState
-from gas_input import parse_gas_parameters, parse_molar_mass, parse_process_parameter
+from gas_input import (
+    parse_gas_parameters,
+    parse_gas_properties,
+    parse_process_parameter,
+)
 from plots import maxwell_speeds, plot_maxwell_distribution, plot_process
 from processes import adiabatic, isobaric, isochoric, isothermal
 
@@ -103,14 +107,18 @@ def show_maxwell_distribution(last_state: GasState | None = None) -> None:
         else:
             raise ValueError("Неизвестный источник начальных параметров")
 
-    description = input("Введите молярную массу или название газа: ")
-    molar_mass = parse_molar_mass(description)
-    most_probable, average, rms = maxwell_speeds(state.T, molar_mass)
+    description = input(
+        "Введите название газа или молярную массу; при желании укажите gamma: "
+    )
+    properties = parse_gas_properties(description)
+    if properties.gamma is not None:
+        state.gamma = properties.gamma
+    most_probable, average, rms = maxwell_speeds(state.T, properties.molar_mass)
     print("\nХарактерные скорости:")
     print(f"Наиболее вероятная: {most_probable.magnitude:.3f} м/с")
     print(f"Средняя: {average.magnitude:.3f} м/с")
     print(f"Среднеквадратичная: {rms.magnitude:.3f} м/с")
-    plot_maxwell_distribution(state.T, molar_mass)
+    plot_maxwell_distribution(state.T, properties.molar_mass)
 
 
 def main() -> None:
