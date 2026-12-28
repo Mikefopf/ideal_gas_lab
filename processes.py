@@ -9,11 +9,6 @@ import pint
 from gas import GasState, R, ureg
 
 
-GAMMA = 1.4
-C_V = R / (GAMMA - 1)
-C_P = GAMMA * C_V
-
-
 class ProcessResult(NamedTuple):
     final_state: GasState
     points: dict
@@ -38,8 +33,14 @@ def _fractions(num_points: int) -> np.ndarray:
     return np.linspace(0.0, 1.0, num_points)
 
 
+def _heat_capacities(state: GasState):
+    c_v = R / (state.gamma - 1)
+    return c_v, state.gamma * c_v
+
+
 def _internal_energy_change(state: GasState, final_T) -> ureg.Quantity:
-    return (state.n * C_V * (final_T - state.T)).to("J")
+    c_v, _ = _heat_capacities(state)
+    return (state.n * c_v * (final_T - state.T)).to("J")
 
 
 def isothermal(initial: GasState, final_V, num_points: int = 100) -> ProcessResult:
@@ -50,7 +51,9 @@ def isothermal(initial: GasState, final_V, num_points: int = 100) -> ProcessResu
     volumes = initial.V + fractions * (final_V - initial.V)
     temperatures = initial.T * np.ones(num_points)
     pressures = (initial.n * R * temperatures / volumes).to("Pa")
-    final_state = GasState(pressures[-1], volumes[-1], initial.n, temperatures[-1]).solve()
+    final_state = GasState(
+        pressures[-1], volumes[-1], initial.n, temperatures[-1], gamma=initial.gamma
+    ).solve()
 
     work = (initial.n * R * initial.T * np.log(final_V / initial.V)).to("J")
     delta_u = 0.0 * ureg.J
@@ -71,10 +74,13 @@ def isobaric(initial: GasState, final_T, num_points: int = 100) -> ProcessResult
     temperatures = initial.T + fractions * (final_T - initial.T)
     pressures = initial.p * np.ones(num_points)
     volumes = (initial.n * R * temperatures / pressures).to("m^3")
-    final_state = GasState(pressures[-1], volumes[-1], initial.n, temperatures[-1]).solve()
+    final_state = GasState(
+        pressures[-1], volumes[-1], initial.n, temperatures[-1], gamma=initial.gamma
+    ).solve()
 
     work = (initial.p * (final_state.V - initial.V)).to("J")
-    heat = (initial.n * C_P * (final_T - initial.T)).to("J")
+    _, c_p = _heat_capacities(initial)
+    heat = (initial.n * c_p * (final_T - initial.T)).to("J")
     delta_u = _internal_energy_change(initial, final_T)
     return ProcessResult(
         final_state,
@@ -93,7 +99,9 @@ def isochoric(initial: GasState, final_T, num_points: int = 100) -> ProcessResul
     temperatures = initial.T + fractions * (final_T - initial.T)
     volumes = initial.V * np.ones(num_points)
     pressures = (initial.n * R * temperatures / volumes).to("Pa")
-    final_state = GasState(pressures[-1], volumes[-1], initial.n, temperatures[-1]).solve()
+    final_state = GasState(
+        pressures[-1], volumes[-1], initial.n, temperatures[-1], gamma=initial.gamma
+    ).solve()
 
     work = 0.0 * ureg.J
     delta_u = _internal_energy_change(initial, final_T)
@@ -112,12 +120,14 @@ def adiabatic(initial: GasState, final_V, num_points: int = 100) -> ProcessResul
     fractions = _fractions(num_points)
 
     volumes = initial.V + fractions * (final_V - initial.V)
-    pressures = (initial.p * (initial.V / volumes) ** GAMMA).to("Pa")
+    pressures = (initial.p * (initial.V / volumes) ** initial.gamma).to("Pa")
     temperatures = (pressures * volumes / (initial.n * R)).to("K")
-    final_state = GasState(pressures[-1], volumes[-1], initial.n, temperatures[-1]).solve()
+    final_state = GasState(
+        pressures[-1], volumes[-1], initial.n, temperatures[-1], gamma=initial.gamma
+    ).solve()
 
     work = (
-        (initial.p * initial.V - final_state.p * final_state.V) / (GAMMA - 1)
+        (initial.p * initial.V - final_state.p * final_state.V) / (initial.gamma - 1)
     ).to("J")
     heat = 0.0 * ureg.J
     delta_u = _internal_energy_change(initial, final_state.T)
