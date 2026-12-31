@@ -14,6 +14,7 @@ from openai import APIConnectionError, APIError, OpenAI
 load_dotenv(Path(__file__).with_name(".env"))
 
 _FIELDS = ("p", "V", "n", "T")
+_PROPERTY_FIELDS = ("gas_name", "molar_mass", "gamma")
 
 
 @dataclass(frozen=True)
@@ -95,11 +96,17 @@ _AGENT_SYSTEM_PROMPT = """
 запрос пользователя и верни только JSON по заданной схеме. Выбирай лишь действия
 update_state, plot_process и plot_maxwell, необходимые для явно выраженных намерений.
 
-update_state извлекает только явно указанные в текущем ответе пользователя p, V, n, T.
-Значения записывай строками с английскими единицами, совместимыми с Pint, например
-"2 atm", "5 liter", "1 mol", "25 degC". Не вычисляй и не копируй отсутствующие
-величины из контекста: неуказанное записывай null. Поле recalculate заполняй только
-когда пользователь отвечает, какую величину пересчитать: p, V, n или T.
+update_state извлекает только явно указанные в текущем ответе пользователя p, V, n, T
+и свойства газа: gas_name, molar_mass, gamma. Значения величин записывай строками с
+английскими единицами, совместимыми с Pint, например "2 atm", "5 liter", "1 mol",
+"25 degC", "4 g/mol". Не вычисляй и не копируй отсутствующие величины из контекста:
+неуказанное записывай null. Поле recalculate заполняй только когда пользователь
+отвечает, какую величину пересчитать: p, V, n или T.
+
+По явно указанному названию известного газа определи молярную массу по стандартным
+атомным массам и стандартное gamma: 5/3 для одноатомного и приблизительно 7/5 для
+двухатомного при умеренной температуре. Явные значения пользователя важнее стандартных.
+Не выдумывай свойства неизвестного газа.
 
 plot_process принимает process_type: isothermal для изотермического, isobaric для
 изобарного, isochoric для изохорного, adiabatic для адиабатического процесса.
@@ -107,11 +114,9 @@ plot_process принимает process_type: isothermal для изотерми
 температуру для isobaric и isochoric. Если тип или значение отсутствует, оставь null:
 исполнитель задаст вопрос и сохранит план.
 
-plot_maxwell получает молярную массу и gamma из явного описания или названия газа.
-Для известного газа определи молярную массу по стандартным атомным массам и стандартное
-gamma: 5/3 для одноатомного и приблизительно 7/5 для двухатомного при умеренной
-температуре. Явные значения пользователя важнее стандартных. Если газ не назван и
-молярная масса не указана, оставь оба поля null. Не выдумывай свойства неизвестного газа.
+plot_maxwell не принимает свойства газа и использует газ и молярную массу, уже сохранённые
+update_state. Если пользователь задаёт газ или молярную массу вместе с запросом
+распределения, сначала добавь update_state с этими свойствами.
 
 Если в запросе есть новые параметры газа и визуализация, включи update_state перед
 визуализацией. Если запрошены процесс и распределение, включи plot_process перед
@@ -147,6 +152,14 @@ _UPDATE_STATE_SCHEMA = {
                 for field in _FIELDS
             }
             | {
+                "gas_name": _nullable_string("Название газа или null"),
+                "molar_mass": _nullable_string(
+                    "Молярная масса с единицей Pint или null"
+                ),
+                "gamma": {
+                    "anyOf": [{"type": "number"}, {"type": "null"}],
+                    "description": "Показатель адиабаты или null",
+                },
                 "recalculate": {
                     "anyOf": [
                         {"type": "string", "enum": list(_FIELDS)},
@@ -154,7 +167,7 @@ _UPDATE_STATE_SCHEMA = {
                     ]
                 }
             },
-            "required": [*list(_FIELDS), "recalculate"],
+            "required": [*list(_FIELDS), *_PROPERTY_FIELDS, "recalculate"],
             "additionalProperties": False,
         },
     },
@@ -201,16 +214,8 @@ _MAXWELL_TOOL_SCHEMA = {
         "name": {"type": "string", "const": "plot_maxwell"},
         "arguments": {
             "type": "object",
-            "properties": {
-                "molar_mass": _nullable_string(
-                    "Молярная масса с единицей Pint или null"
-                ),
-                "gamma": {
-                    "anyOf": [{"type": "number"}, {"type": "null"}],
-                    "description": "Показатель адиабаты или null",
-                },
-            },
-            "required": ["molar_mass", "gamma"],
+            "properties": {},
+            "required": [],
             "additionalProperties": False,
         },
     },
@@ -239,9 +244,9 @@ _AGENT_PLAN_SCHEMA = {
 }
 
 _ARGUMENT_FIELDS = {
-    "update_state": {"p", "V", "n", "T", "recalculate"},
+    "update_state": {*_FIELDS, *_PROPERTY_FIELDS, "recalculate"},
     "plot_process": {"process_type", "final_value"},
-    "plot_maxwell": {"molar_mass", "gamma"},
+    "plot_maxwell": set(),
 }
 _PROCESS_TYPES = {"isothermal", "isobaric", "isochoric", "adiabatic"}
 
@@ -261,22 +266,11 @@ def _validate_arguments(name: str, arguments) -> dict:
 
     result = dict(arguments)
     if name == "update_state":
-        for field in _FIELDS:
+        for field in (*_FIELDS, "gas_name", "molar_mass"):
             result[field] = _clean_nullable_string(result[field], field)
         recalculate = result["recalculate"]
         if recalculate is not None and recalculate not in _FIELDS:
             raise ValueError("Поле recalculate должно быть p, V, n, T или null")
-    elif name == "plot_process":
-        process_type = result["process_type"]
-        if process_type is not None and process_type not in _PROCESS_TYPES:
-            raise ValueError("Неизвестный тип процесса в плане агента")
-        result["final_value"] = _clean_nullable_string(
-            result["final_value"], "final_value"
-        )
-    else:
-        result["molar_mass"] = _clean_nullable_string(
-            result["molar_mass"], "molar_mass"
-        )
         gamma = result["gamma"]
         if gamma is not None:
             if isinstance(gamma, bool) or not isinstance(gamma, Real):
@@ -285,6 +279,13 @@ def _validate_arguments(name: str, arguments) -> dict:
             if not math.isfinite(gamma) or gamma <= 1:
                 raise ValueError("Поле gamma должно быть конечным числом больше 1")
             result["gamma"] = gamma
+    elif name == "plot_process":
+        process_type = result["process_type"]
+        if process_type is not None and process_type not in _PROCESS_TYPES:
+            raise ValueError("Неизвестный тип процесса в плане агента")
+        result["final_value"] = _clean_nullable_string(
+            result["final_value"], "final_value"
+        )
     return result
 
 

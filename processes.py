@@ -52,7 +52,13 @@ def isothermal(initial: GasState, final_V, num_points: int = 100) -> ProcessResu
     temperatures = initial.T * np.ones(num_points)
     pressures = (initial.n * R * temperatures / volumes).to("Pa")
     final_state = GasState(
-        pressures[-1], volumes[-1], initial.n, temperatures[-1], gamma=initial.gamma
+        pressures[-1],
+        volumes[-1],
+        initial.n,
+        temperatures[-1],
+        gamma=initial.gamma,
+        gas_name=initial.gas_name,
+        molar_mass=initial.molar_mass,
     ).solve()
 
     work = (initial.n * R * initial.T * np.log(final_V / initial.V)).to("J")
@@ -75,7 +81,13 @@ def isobaric(initial: GasState, final_T, num_points: int = 100) -> ProcessResult
     pressures = initial.p * np.ones(num_points)
     volumes = (initial.n * R * temperatures / pressures).to("m^3")
     final_state = GasState(
-        pressures[-1], volumes[-1], initial.n, temperatures[-1], gamma=initial.gamma
+        pressures[-1],
+        volumes[-1],
+        initial.n,
+        temperatures[-1],
+        gamma=initial.gamma,
+        gas_name=initial.gas_name,
+        molar_mass=initial.molar_mass,
     ).solve()
 
     work = (initial.p * (final_state.V - initial.V)).to("J")
@@ -100,7 +112,13 @@ def isochoric(initial: GasState, final_T, num_points: int = 100) -> ProcessResul
     volumes = initial.V * np.ones(num_points)
     pressures = (initial.n * R * temperatures / volumes).to("Pa")
     final_state = GasState(
-        pressures[-1], volumes[-1], initial.n, temperatures[-1], gamma=initial.gamma
+        pressures[-1],
+        volumes[-1],
+        initial.n,
+        temperatures[-1],
+        gamma=initial.gamma,
+        gas_name=initial.gas_name,
+        molar_mass=initial.molar_mass,
     ).solve()
 
     work = 0.0 * ureg.J
@@ -123,7 +141,13 @@ def adiabatic(initial: GasState, final_V, num_points: int = 100) -> ProcessResul
     pressures = (initial.p * (initial.V / volumes) ** initial.gamma).to("Pa")
     temperatures = (pressures * volumes / (initial.n * R)).to("K")
     final_state = GasState(
-        pressures[-1], volumes[-1], initial.n, temperatures[-1], gamma=initial.gamma
+        pressures[-1],
+        volumes[-1],
+        initial.n,
+        temperatures[-1],
+        gamma=initial.gamma,
+        gas_name=initial.gas_name,
+        molar_mass=initial.molar_mass,
     ).solve()
 
     work = (
