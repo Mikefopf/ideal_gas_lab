@@ -9,6 +9,7 @@ from plots import plot_process as draw_process
 from processes import adiabatic, isobaric, isochoric, isothermal
 
 _FIELDS = ("p", "V", "n", "T")
+_PROPERTY_FIELDS = ("gas_name", "molar_mass", "gamma")
 
 
 @dataclass(frozen=True)
@@ -36,8 +37,6 @@ class ProcessToolResult:
 
 @dataclass(frozen=True)
 class MaxwellToolResult:
-    molar_mass: str
-    gamma: float
     text: str
     figure: object
 
@@ -83,12 +82,20 @@ def update_state(
 ) -> StateToolResult | NeedsInput:
     values = {
         field: getattr(current_state, field) if current_state is not None else None
-        for field in _FIELDS
+        for field in (*_FIELDS, *_PROPERTY_FIELDS)
     }
     values.update(draft)
-    for field in _FIELDS:
+    for field in (*_FIELDS, *_PROPERTY_FIELDS):
         if arguments[field] is not None:
             values[field] = arguments[field]
+
+    if arguments["gas_name"] is not None and (
+        current_state is None or arguments["gas_name"] != current_state.gas_name
+    ):
+        if arguments["molar_mass"] is None:
+            values["molar_mass"] = None
+        if arguments["gamma"] is None:
+            values["gamma"] = None
 
     recalculate = arguments["recalculate"]
     if recalculate is not None:
@@ -104,8 +111,7 @@ def update_state(
             values,
         )
 
-    gamma = current_state.gamma if current_state is not None else 1.4
-    candidate = GasState(**values, gamma=gamma)
+    candidate = GasState(**values)
     try:
         candidate.solve()
     except ValueError:
@@ -165,33 +171,17 @@ def build_process(
 
 
 def build_maxwell(
-    current_state: GasState | None,
-    known_molar_mass: str | None,
-    arguments: dict,
-    show: bool = True,
+    current_state: GasState | None, show: bool = True
 ) -> MaxwellToolResult | NeedsInput:
     if current_state is None:
         return NeedsInput(
             "state", "Сначала укажите любые три величины состояния: p, V, n, T."
         )
+    if current_state.molar_mass is None:
+        return NeedsInput("state", "Укажите название газа или молярную массу.")
 
-    molar_mass = arguments["molar_mass"] or known_molar_mass
-    if molar_mass is None:
-        return NeedsInput(
-            "maxwell",
-            "Укажите название газа или молярную массу; при желании укажите gamma.",
-        )
-
-    gamma = arguments["gamma"]
-    if gamma is not None:
-        gamma = GasState._validate_gamma(gamma)
-    else:
-        gamma = current_state.gamma
-    speeds = maxwell_speeds(current_state.T, molar_mass)
+    speeds = maxwell_speeds(current_state.T, current_state.molar_mass)
     figure, _ = draw_maxwell_distribution(
-        current_state.T, molar_mass, show=show
+        current_state.T, current_state.molar_mass, show=show
     )
-    current_state.gamma = gamma
-    return MaxwellToolResult(
-        molar_mass, gamma, format_maxwell(speeds), figure
-    )
+    return MaxwellToolResult(format_maxwell(speeds), figure)

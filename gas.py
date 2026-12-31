@@ -9,14 +9,62 @@ import pint
 ureg = pint.UnitRegistry()
 R = ureg.Quantity("molar_gas_constant")
 
+_GAS_GAMMAS = {
+    "аргон": 5 / 3,
+    "воздух": 1.4,
+    "водород": 1.4,
+    "гелий": 5 / 3,
+    "кислород": 1.4,
+    "криптон": 5 / 3,
+    "ксенон": 5 / 3,
+    "неон": 5 / 3,
+    "азот": 1.4,
+    "air": 1.4,
+    "argon": 5 / 3,
+    "helium": 5 / 3,
+    "hydrogen": 1.4,
+    "krypton": 5 / 3,
+    "neon": 5 / 3,
+    "nitrogen": 1.4,
+    "oxygen": 1.4,
+    "xenon": 5 / 3,
+}
+
+
+def gamma_for_gas(gas_name: str | None) -> float | None:
+    if gas_name is None:
+        return None
+    return _GAS_GAMMAS.get(gas_name.strip().casefold())
+
 
 class GasState:
-    def __init__(self, p=None, V=None, n=None, T=None, gamma=1.4):
+    def __init__(
+        self,
+        p=None,
+        V=None,
+        n=None,
+        T=None,
+        gamma=None,
+        gas_name=None,
+        molar_mass=None,
+    ):
         self.p = self._to_si(p, "Pa", "p")
         self.V = self._to_si(V, "m^3", "V")
         self.n = self._to_si(n, "mol", "n")
         self.T = self._to_si(T, "K", "T")
+        self.gas_name = self._validate_gas_name(gas_name)
+        self.molar_mass = self._to_si(molar_mass, "kg/mol", "molar_mass")
+        if gamma is None:
+            gamma = gamma_for_gas(self.gas_name) or 1.4
         self.gamma = self._validate_gamma(gamma)
+
+    @staticmethod
+    def _validate_gas_name(value) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Название газа должно быть непустой строкой")
+        return value.strip()
 
     @staticmethod
     def _validate_gamma(value) -> float:

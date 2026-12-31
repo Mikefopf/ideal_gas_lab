@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 import pint
 
 from agent_tools import (
-    MaxwellToolResult,
     NeedsInput,
     ProcessToolResult,
     StateToolResult,
@@ -27,7 +26,6 @@ class PendingPlan:
 @dataclass
 class AgentSession:
     current_state: GasState | None = None
-    molar_mass: str | None = None
     draft: dict = field(default_factory=dict)
     pending: PendingPlan | None = None
     show_plots: bool = True
@@ -83,8 +81,6 @@ class AgentSession:
                 self.draft = {}
             elif isinstance(result, ProcessToolResult):
                 self.current_state = result.final_state
-            elif isinstance(result, MaxwellToolResult):
-                self.molar_mass = result.molar_mass
             outputs.append(result.text)
         else:
             self.pending = None
@@ -98,12 +94,7 @@ class AgentSession:
                 self.current_state, call.arguments, show=self.show_plots
             )
         if call.name == "plot_maxwell":
-            return build_maxwell(
-                self.current_state,
-                self.molar_mass,
-                call.arguments,
-                show=self.show_plots,
-            )
+            return build_maxwell(self.current_state, show=self.show_plots)
         raise ValueError(f"Неизвестный инструмент: {call.name}")
 
     def _resume(self, message: str) -> str:
@@ -141,12 +132,13 @@ class AgentSession:
         if self.current_state is not None:
             state = {
                 field: str(getattr(self.current_state, field))
-                for field in ("p", "V", "n", "T")
+                for field in ("p", "V", "n", "T", "molar_mass")
+                if getattr(self.current_state, field) is not None
             }
+            state["gas_name"] = self.current_state.gas_name
             state["gamma"] = self.current_state.gamma
         context = {
             "current_state": state,
-            "molar_mass": self.molar_mass,
             "draft": {name: str(value) for name, value in self.draft.items()},
             "pending": None,
         }
