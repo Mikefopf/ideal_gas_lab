@@ -1,7 +1,7 @@
 [project]
 name = "ideal-gas-lab"
 version = "0.1.0"
-description = "Термодинамический калькулятор идеального газа"
+description = "Диалоговый агент идеального газа с термодинамическими инструментами"
 requires-python = ">=3.11"
 dependencies = [
     "pint",

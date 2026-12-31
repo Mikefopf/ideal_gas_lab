@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import math
 import os
+from dataclasses import dataclass
 from numbers import Real
 from pathlib import Path
-from typing import NamedTuple
 
 from dotenv import load_dotenv
 from openai import APIConnectionError, APIError, OpenAI
@@ -16,31 +16,17 @@ load_dotenv(Path(__file__).with_name(".env"))
 _FIELDS = ("p", "V", "n", "T")
 
 
-class GasProperties(NamedTuple):
-    molar_mass: str
-    gamma: float | None
+@dataclass(frozen=True)
+class ToolCall:
+    name: str
+    arguments: dict
 
 
-_SYSTEM_PROMPT = """
-Ты преобразуешь описание состояния идеального газа в JSON.
-Извлекай только явно указанные пользователем значения давления p, объёма V,
-количества вещества n и температуры T. Не вычисляй и не выдумывай отсутствующие
-величины: неизвестное значение записывай как null. Известное значение записывай
-строкой из числа и единицы измерения на английском языке, совместимой с Pint,
-например: "2 atm", "5 liter", "1 mol", "25 degC". Не добавляй пояснений.
-"""
-_RESPONSE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        field: {
-            "anyOf": [{"type": "string"}, {"type": "null"}],
-            "description": f"Значение {field} с единицей измерения или null",
-        }
-        for field in _FIELDS
-    },
-    "required": list(_FIELDS),
-    "additionalProperties": False,
-}
+@dataclass(frozen=True)
+class AgentPlan:
+    kind: str
+    message: str | None
+    calls: tuple[ToolCall, ...]
 
 
 def _request_json(
@@ -104,118 +90,241 @@ def _request_json(
     return result
 
 
-def parse_gas_parameters(description: str) -> dict[str, str | None]:
-    description = description.strip()
-    if not description:
-        raise ValueError("Опишите параметры газа")
+_AGENT_SYSTEM_PROMPT = """
+Ты планируешь действия диалогового агента идеального газа. Проанализируй весь
+запрос пользователя и верни только JSON по заданной схеме. Выбирай лишь действия
+update_state, plot_process и plot_maxwell, необходимые для явно выраженных намерений.
 
-    parameters = _request_json(
-        description, _SYSTEM_PROMPT, "gas_parameters", _RESPONSE_SCHEMA
-    )
-    if set(parameters) != set(_FIELDS):
-        raise ValueError("LLM вернула неожиданную структуру параметров газа")
-    if any(
-        value is not None and not isinstance(value, str)
-        for value in parameters.values()
-    ):
-        raise ValueError("LLM вернула параметры газа в неверном формате")
-    return parameters
+update_state извлекает только явно указанные в текущем ответе пользователя p, V, n, T.
+Значения записывай строками с английскими единицами, совместимыми с Pint, например
+"2 atm", "5 liter", "1 mol", "25 degC". Не вычисляй и не копируй отсутствующие
+величины из контекста: неуказанное записывай null. Поле recalculate заполняй только
+когда пользователь отвечает, какую величину пересчитать: p, V, n или T.
 
+plot_process принимает process_type: isothermal для изотермического, isobaric для
+изобарного, isochoric для изохорного, adiabatic для адиабатического процесса.
+В final_value извлекай конечный объём для isothermal и adiabatic либо конечную
+температуру для isobaric и isochoric. Если тип или значение отсутствует, оставь null:
+исполнитель задаст вопрос и сохранит план.
 
-def parse_process_parameter(description: str, parameter: str) -> str:
-    description = description.strip()
-    if not description:
-        raise ValueError("Опишите конечное значение параметра процесса")
+plot_maxwell получает молярную массу и gamma из явного описания или названия газа.
+Для известного газа определи молярную массу по стандартным атомным массам и стандартное
+gamma: 5/3 для одноатомного и приблизительно 7/5 для двухатомного при умеренной
+температуре. Явные значения пользователя важнее стандартных. Если газ не назван и
+молярная масса не указана, оставь оба поля null. Не выдумывай свойства неизвестного газа.
 
-    parameters = {
-        "V": ("конечного объёма V", '"10 liter"'),
-        "T": ("конечной температуры T", '"400 K"'),
-    }
-    if parameter not in parameters:
-        raise ValueError("Неизвестный параметр процесса")
-    name, example = parameters[parameter]
-    system_prompt = f"""
-Ты преобразуешь ограничение для изопроцесса идеального газа в JSON.
-Извлеки явно указанное пользователем значение {name}. Запиши его в поле value
-строкой из числа и единицы измерения на английском языке, совместимой с Pint,
-например: {example}. Не вычисляй и не выдумывай значение. Если значение не
-указано, запиши null. Не добавляй пояснений.
+Если в запросе есть новые параметры газа и визуализация, включи update_state перед
+визуализацией. Если запрошены процесс и распределение, включи plot_process перед
+plot_maxwell. Не добавляй изменение состояния, если пользователь просит только график
+и не сообщает новых параметров. Не повторяй уже завершённые действия из контекста.
+
+Если в контексте есть pending, пользователь отвечает на уточнение. Верни ровно один
+вызов инструмента pending.tool с дополненными аргументами ответа, кроме случая
+pending.needs=state: тогда верни один update_state с параметрами из ответа. Остаток
+плана вернуть не нужно. Если намерение всё ещё непонятно, верни kind=clarify с одним
+конкретным вопросом в message и пустым calls.
+
+Для неподдерживаемого или неоднозначного нового запроса также используй kind=clarify.
+Для исполняемого плана используй kind=tools, message=null и непустой calls.
 """
-    response_schema = {
-        "type": "object",
-        "properties": {
-            "value": {
-                "anyOf": [{"type": "string"}, {"type": "null"}],
-                "description": f"Значение {name} с единицей измерения или null",
-            }
-        },
-        "required": ["value"],
-        "additionalProperties": False,
+
+
+def _nullable_string(description: str) -> dict:
+    return {
+        "anyOf": [{"type": "string"}, {"type": "null"}],
+        "description": description,
     }
-    result = _request_json(
-        description, system_prompt, "process_parameter", response_schema
-    )
-    if set(result) != {"value"}:
-        raise ValueError("LLM вернула неожиданную структуру параметра процесса")
-    value = result["value"]
+
+
+_UPDATE_STATE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "const": "update_state"},
+        "arguments": {
+            "type": "object",
+            "properties": {
+                field: _nullable_string(f"Явно указанное значение {field} или null")
+                for field in _FIELDS
+            }
+            | {
+                "recalculate": {
+                    "anyOf": [
+                        {"type": "string", "enum": list(_FIELDS)},
+                        {"type": "null"},
+                    ]
+                }
+            },
+            "required": [*list(_FIELDS), "recalculate"],
+            "additionalProperties": False,
+        },
+    },
+    "required": ["name", "arguments"],
+    "additionalProperties": False,
+}
+
+_PROCESS_TOOL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "const": "plot_process"},
+        "arguments": {
+            "type": "object",
+            "properties": {
+                "process_type": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "enum": [
+                                "isothermal",
+                                "isobaric",
+                                "isochoric",
+                                "adiabatic",
+                            ],
+                        },
+                        {"type": "null"},
+                    ]
+                },
+                "final_value": _nullable_string(
+                    "Конечный объём или температура с единицей либо null"
+                ),
+            },
+            "required": ["process_type", "final_value"],
+            "additionalProperties": False,
+        },
+    },
+    "required": ["name", "arguments"],
+    "additionalProperties": False,
+}
+
+_MAXWELL_TOOL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "const": "plot_maxwell"},
+        "arguments": {
+            "type": "object",
+            "properties": {
+                "molar_mass": _nullable_string(
+                    "Молярная масса с единицей Pint или null"
+                ),
+                "gamma": {
+                    "anyOf": [{"type": "number"}, {"type": "null"}],
+                    "description": "Показатель адиабаты или null",
+                },
+            },
+            "required": ["molar_mass", "gamma"],
+            "additionalProperties": False,
+        },
+    },
+    "required": ["name", "arguments"],
+    "additionalProperties": False,
+}
+
+_AGENT_PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "kind": {"type": "string", "enum": ["tools", "clarify"]},
+        "message": _nullable_string("Конкретный вопрос пользователю или null"),
+        "calls": {
+            "type": "array",
+            "items": {
+                "anyOf": [
+                    _UPDATE_STATE_SCHEMA,
+                    _PROCESS_TOOL_SCHEMA,
+                    _MAXWELL_TOOL_SCHEMA,
+                ]
+            },
+        },
+    },
+    "required": ["kind", "message", "calls"],
+    "additionalProperties": False,
+}
+
+_ARGUMENT_FIELDS = {
+    "update_state": {"p", "V", "n", "T", "recalculate"},
+    "plot_process": {"process_type", "final_value"},
+    "plot_maxwell": {"molar_mass", "gamma"},
+}
+_PROCESS_TYPES = {"isothermal", "isobaric", "isochoric", "adiabatic"}
+
+
+def _clean_nullable_string(value, field: str):
     if value is None:
-        raise ValueError(f"Укажите значение {name} с единицей измерения")
+        return None
     if not isinstance(value, str) or not value.strip():
-        raise ValueError("LLM вернула параметр процесса в неверном формате")
+        raise ValueError(f"Поле {field} должно быть непустой строкой или null")
     return value.strip()
 
 
-def parse_gas_properties(description: str) -> GasProperties:
+def _validate_arguments(name: str, arguments) -> dict:
+    expected = _ARGUMENT_FIELDS[name]
+    if not isinstance(arguments, dict) or set(arguments) != expected:
+        raise ValueError(f"Неожиданная структура аргументов инструмента {name}")
+
+    result = dict(arguments)
+    if name == "update_state":
+        for field in _FIELDS:
+            result[field] = _clean_nullable_string(result[field], field)
+        recalculate = result["recalculate"]
+        if recalculate is not None and recalculate not in _FIELDS:
+            raise ValueError("Поле recalculate должно быть p, V, n, T или null")
+    elif name == "plot_process":
+        process_type = result["process_type"]
+        if process_type is not None and process_type not in _PROCESS_TYPES:
+            raise ValueError("Неизвестный тип процесса в плане агента")
+        result["final_value"] = _clean_nullable_string(
+            result["final_value"], "final_value"
+        )
+    else:
+        result["molar_mass"] = _clean_nullable_string(
+            result["molar_mass"], "molar_mass"
+        )
+        gamma = result["gamma"]
+        if gamma is not None:
+            if isinstance(gamma, bool) or not isinstance(gamma, Real):
+                raise ValueError("Поле gamma должно быть числом или null")
+            gamma = float(gamma)
+            if not math.isfinite(gamma) or gamma <= 1:
+                raise ValueError("Поле gamma должно быть конечным числом больше 1")
+            result["gamma"] = gamma
+    return result
+
+
+def _parse_agent_plan(result) -> AgentPlan:
+    if not isinstance(result, dict) or set(result) != {"kind", "message", "calls"}:
+        raise ValueError("LLM вернула неожиданную структуру плана агента")
+    kind = result["kind"]
+    if kind not in {"tools", "clarify"}:
+        raise ValueError("LLM вернула неизвестный тип плана агента")
+    raw_calls = result["calls"]
+    if not isinstance(raw_calls, list):
+        raise ValueError("Поле calls плана агента должно быть массивом")
+
+    calls = []
+    for raw_call in raw_calls:
+        if not isinstance(raw_call, dict) or set(raw_call) != {"name", "arguments"}:
+            raise ValueError("LLM вернула неожиданную структуру вызова инструмента")
+        name = raw_call["name"]
+        if name not in _ARGUMENT_FIELDS:
+            raise ValueError(f"LLM вернула неизвестный инструмент: {name}")
+        calls.append(ToolCall(name, _validate_arguments(name, raw_call["arguments"])))
+
+    message = result["message"]
+    if kind == "clarify":
+        message = _clean_nullable_string(message, "message")
+        if message is None or calls:
+            raise ValueError("Уточнение должно содержать вопрос и не содержать вызовов")
+    elif message is not None or not calls:
+        raise ValueError("Исполняемый план должен содержать вызовы и message=null")
+    return AgentPlan(kind, message, tuple(calls))
+
+
+def plan_agent_actions(description: str, context: dict | None = None) -> AgentPlan:
     description = description.strip()
     if not description:
-        raise ValueError("Введите молярную массу, название газа или gamma")
-
-    system_prompt = """
-Ты преобразуешь описание газа в JSON с молярной массой и показателем адиабаты gamma.
-Если пользователь явно указал молярную массу M, извлеки её без изменения значения.
-Если пользователь указал название или химическую формулу известного газа, определи
-его молярную массу по стандартным атомным массам и стандартное gamma для модели
-идеального газа с постоянной теплоёмкостью. Для одноатомного газа gamma равна 5/3,
-для двухатомного газа при умеренной температуре приблизительно 7/5.
-Запиши молярную массу в поле molar_mass строкой из числа и единицы измерения на
-английском языке, совместимой с Pint, например: "28 g/mol" или "0.032 kg/mol".
-Запиши gamma в поле gamma числом без единицы измерения, например: 1.67.
-Явно указанные пользователем молярная масса и gamma имеют приоритет над значениями,
-определёнными по названию газа. Если указана только численная молярная масса, а газ
-не идентифицирован и gamma не указано, запиши gamma как null. Не выдумывай свойства
-неизвестного газа: если молярную массу определить нельзя, запиши molar_mass как null.
-Не добавляй пояснений.
-"""
-    response_schema = {
-        "type": "object",
-        "properties": {
-            "molar_mass": {
-                "anyOf": [{"type": "string"}, {"type": "null"}],
-                "description": "Молярная масса M с единицей измерения или null",
-            },
-            "gamma": {
-                "anyOf": [{"type": "number"}, {"type": "null"}],
-                "description": "Безразмерный показатель адиабаты или null",
-            },
-        },
-        "required": ["molar_mass", "gamma"],
-        "additionalProperties": False,
-    }
-    result = _request_json(
-        description, system_prompt, "gas_properties", response_schema
+        raise ValueError("Введите запрос агенту")
+    payload = json.dumps(
+        {"request": description, "context": context or {}}, ensure_ascii=False
     )
-    if set(result) != {"molar_mass", "gamma"}:
-        raise ValueError("LLM вернула неожиданную структуру свойств газа")
-    molar_mass = result["molar_mass"]
-    if molar_mass is None:
-        raise ValueError("Укажите молярную массу с единицей измерения")
-    if not isinstance(molar_mass, str) or not molar_mass.strip():
-        raise ValueError("LLM вернула молярную массу в неверном формате")
-    gamma = result["gamma"]
-    if gamma is not None:
-        if not isinstance(gamma, Real):
-            raise ValueError("LLM вернула gamma не в числовом формате")
-        gamma = float(gamma)
-        if not math.isfinite(gamma) or gamma <= 1:
-            raise ValueError("LLM вернула недопустимое значение gamma")
-    return GasProperties(molar_mass.strip(), gamma)
+    result = _request_json(
+        payload, _AGENT_SYSTEM_PROMPT, "ideal_gas_agent_plan", _AGENT_PLAN_SCHEMA
+    )
+    return _parse_agent_plan(result)
